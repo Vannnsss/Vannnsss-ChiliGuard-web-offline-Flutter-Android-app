@@ -1,4 +1,3 @@
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
@@ -203,7 +202,10 @@ class YoloService {
   Future<void> init() async {
     if (_ready) return;
     DebugLogger.log('YoloService.init: memuat assets/models/best.onnx (ORT 1.20.0)...');
-    final info = await _channel.invokeMapMethod<String, dynamic>('init');
+    final info = await _channel.invokeMapMethod<String, dynamic>(
+      'init',
+      {'logPath': DebugLogger.logFilePath},
+    );
     _ready = true;
     DebugLogger.log('YoloService.init: OK ($info)');
   }
@@ -221,30 +223,25 @@ class YoloService {
     }
 
     DebugLogger.log('predictBytes: mulai (${imageBytes.length} bytes)');
-    final prep = await Isolate.run(() {
-      final decoded = img.decodeImage(imageBytes);
-      if (decoded == null) {
-        throw ArgumentError('Gagal membaca file gambar.');
-      }
-      final oriented = img.bakeOrientation(decoded);
-      return preprocessLetterbox(oriented, targetSize: inputSize);
-    });
-    DebugLogger.log(
-      'predictBytes: letterbox OK (${prep.origWidth}x${prep.origHeight}, scale=${prep.scale.toStringAsFixed(3)})',
-    );
-
     final sw = Stopwatch()..start();
     try {
-      DebugLogger.log('predictBytes: menjalankan native ORT 1.20.0...');
-      final outList = await _channel.invokeMethod<Float32List>('run', {
-        'input': prep.tensor,
-        'shape': [1, 3, inputSize, inputSize],
+      final resp = await _channel.invokeMapMethod<String, dynamic>('runBytes', {
+        'bytes': imageBytes,
+        'targetSize': inputSize,
       });
       sw.stop();
 
-      if (outList == null) {
+      if (resp == null) {
         throw StateError('Output inferensi kosong.');
       }
+
+      final outList = resp['output'] as Float32List;
+      final origWidth = resp['origWidth'] as int;
+      final origHeight = resp['origHeight'] as int;
+      final scale = (resp['scale'] as num).toDouble();
+      final padLeft = resp['padLeft'] as int;
+      final padTop = resp['padTop'] as int;
+
       DebugLogger.log(
         'predictBytes: native ORT OK (${outList.length} elemen, ${sw.elapsedMilliseconds} ms)',
       );
@@ -254,11 +251,11 @@ class YoloService {
         rawOutput: rawDoubles,
         numAnchors: numAnchors,
         numClasses: yoloClassNames.length,
-        scale: prep.scale,
-        padLeft: prep.padLeft,
-        padTop: prep.padTop,
-        origWidth: prep.origWidth,
-        origHeight: prep.origHeight,
+        scale: scale,
+        padLeft: padLeft,
+        padTop: padTop,
+        origWidth: origWidth,
+        origHeight: origHeight,
         confThreshold: confThreshold,
         iouThreshold: iouThreshold,
       );
@@ -270,8 +267,8 @@ class YoloService {
       }
 
       return PredictionResult(
-        imageWidth: prep.origWidth,
-        imageHeight: prep.origHeight,
+        imageWidth: origWidth,
+        imageHeight: origHeight,
         inferenceMs: sw.elapsedMicroseconds / 1000.0,
         detections: detections,
         counts: counts,

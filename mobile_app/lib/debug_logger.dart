@@ -7,6 +7,8 @@ class DebugLogger {
   static File get _logFile =>
       File('${Directory.systemTemp.path}${Platform.pathSeparator}chiliguard_debug.log');
 
+  static String get logFilePath => _logFile.path;
+
   static void initAndLoadPrevious() {
     try {
       if (_logFile.existsSync()) {
