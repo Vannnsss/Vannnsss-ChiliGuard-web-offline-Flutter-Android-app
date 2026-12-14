@@ -1,7 +1,7 @@
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:mobile_app/debug_logger.dart';
 import 'package:mobile_app/disease_info.dart';
@@ -195,26 +195,17 @@ double _computeIoU(Detection a, Detection b) {
 class YoloService {
   static const int inputSize = 640;
   static const int numAnchors = 8400;
+  static const MethodChannel _channel = MethodChannel('com.chiliguard.app/yolo');
 
-  OrtSession? _session;
-  bool get isReady => _session != null;
+  bool _ready = false;
+  bool get isReady => _ready;
 
   Future<void> init() async {
-    if (_session != null) return;
-    DebugLogger.log('YoloService.init: memuat assets/models/best.onnx...');
-    _session = await OnnxRuntime().createSessionFromAsset(
-      'assets/models/best.onnx',
-      options: OrtSessionOptions(
-        providers: [OrtProvider.CPU],
-        intraOpNumThreads: 2,
-        interOpNumThreads: 1,
-        useArena: false,
-        sessionConfigs: const {'mlas.disable_kleidiai': '1'},
-      ),
-    );
-    DebugLogger.log(
-      'YoloService.init: OK (inputs=${_session!.inputNames}, outputs=${_session!.outputNames})',
-    );
+    if (_ready) return;
+    DebugLogger.log('YoloService.init: memuat assets/models/best.onnx (ORT 1.20.0)...');
+    final info = await _channel.invokeMapMethod<String, dynamic>('init');
+    _ready = true;
+    DebugLogger.log('YoloService.init: OK ($info)');
   }
 
   Future<PredictionResult> predictBytes(
@@ -222,8 +213,7 @@ class YoloService {
     double confThreshold = 0.25,
     double iouThreshold = 0.45,
   }) async {
-    final session = _session;
-    if (session == null) {
+    if (!_ready) {
       throw StateError('Model belum dimuat.');
     }
     if (imageBytes.isEmpty) {
@@ -244,25 +234,22 @@ class YoloService {
     );
 
     final sw = Stopwatch()..start();
-    OrtValue? inputTensor;
-    Map<String, OrtValue>? outputs;
     try {
-      DebugLogger.log('predictBytes: membuat OrtValue input [1,3,640,640]...');
-      inputTensor = await OrtValue.fromList(
-        prep.tensor,
-        [1, 3, inputSize, inputSize],
-      );
-      DebugLogger.log('predictBytes: OrtValue OK, menjalankan session.run...');
-      outputs = await session.run({session.inputNames.first: inputTensor});
-      DebugLogger.log('predictBytes: session.run OK, mengambil output tensor...');
-      final outTensor = outputs.values.first;
-      final flatRaw = await outTensor.asFlattenedList();
+      DebugLogger.log('predictBytes: menjalankan native ORT 1.20.0...');
+      final outList = await _channel.invokeMethod<Float32List>('run', {
+        'input': prep.tensor,
+        'shape': [1, 3, inputSize, inputSize],
+      });
       sw.stop();
+
+      if (outList == null) {
+        throw StateError('Output inferensi kosong.');
+      }
       DebugLogger.log(
-        'predictBytes: asFlattenedList OK (${flatRaw.length} elemen, ${sw.elapsedMilliseconds} ms)',
+        'predictBytes: native ORT OK (${outList.length} elemen, ${sw.elapsedMilliseconds} ms)',
       );
 
-      final rawDoubles = flatRaw.map((e) => (e as num).toDouble()).toList();
+      final rawDoubles = outList.map((e) => e.toDouble()).toList();
       final detections = postprocessYoloOutput(
         rawOutput: rawDoubles,
         numAnchors: numAnchors,
@@ -292,18 +279,14 @@ class YoloService {
     } catch (e, st) {
       DebugLogger.log('predictBytes ERROR: $e\n$st');
       rethrow;
-    } finally {
-      await inputTensor?.dispose();
-      if (outputs != null) {
-        for (final v in outputs.values) {
-          await v.dispose();
-        }
-      }
     }
   }
 
   Future<void> dispose() async {
-    await _session?.close();
-    _session = null;
+    if (!_ready) return;
+    _ready = false;
+    try {
+      await _channel.invokeMethod<void>('dispose');
+    } catch (_) {}
   }
 }
