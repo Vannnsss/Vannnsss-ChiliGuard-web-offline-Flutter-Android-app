@@ -64,6 +64,7 @@ class _HomePageState extends State<HomePage> {
       await _yolo.init();
       if (mounted) {
         setState(() => _modelLoading = false);
+        await _checkLostImage();
       }
     } catch (e) {
       if (mounted) {
@@ -72,6 +73,17 @@ class _HomePageState extends State<HomePage> {
           _errorMsg = 'Gagal memuat model offline: $e';
         });
       }
+    }
+  }
+
+  Future<void> _checkLostImage() async {
+    try {
+      final response = await _picker.retrieveLostData();
+      if (response.isEmpty || response.file == null) return;
+      final bytes = await response.file!.readAsBytes();
+      await _runDetection(bytes);
+    } catch (_) {
+      // Abaikan jika tidak didukung di platform non-Android (mis. test)
     }
   }
 
@@ -85,12 +97,19 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _pickImage(ImageSource source) async {
     try {
-      final picked = await _picker.pickImage(source: source, imageQuality: 95);
+      final picked = await _picker.pickImage(
+        source: source,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
+      );
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
       await _runDetection(bytes);
     } catch (e) {
-      setState(() => _errorMsg = 'Gagal mengambil gambar: $e');
+      if (mounted) {
+        setState(() => _errorMsg = 'Gagal mengambil gambar: $e');
+      }
     }
   }
 

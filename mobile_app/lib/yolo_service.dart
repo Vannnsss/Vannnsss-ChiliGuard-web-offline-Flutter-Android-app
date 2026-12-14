@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
@@ -213,14 +214,18 @@ class YoloService {
     if (session == null) {
       throw StateError('Model belum dimuat.');
     }
-
-    final decoded = img.decodeImage(imageBytes);
-    if (decoded == null) {
-      throw ArgumentError('Gagal membaca file gambar.');
+    if (imageBytes.isEmpty) {
+      throw ArgumentError('Data gambar kosong.');
     }
 
-    final oriented = img.bakeOrientation(decoded);
-    final prep = preprocessLetterbox(oriented, targetSize: inputSize);
+    final prep = await Isolate.run(() {
+      final decoded = img.decodeImage(imageBytes);
+      if (decoded == null) {
+        throw ArgumentError('Gagal membaca file gambar.');
+      }
+      final oriented = img.bakeOrientation(decoded);
+      return preprocessLetterbox(oriented, targetSize: inputSize);
+    });
 
     final sw = Stopwatch()..start();
     OrtValue? inputTensor;
