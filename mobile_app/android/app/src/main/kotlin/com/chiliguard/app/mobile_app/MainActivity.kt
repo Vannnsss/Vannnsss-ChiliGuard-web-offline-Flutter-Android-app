@@ -7,7 +7,9 @@ import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.nio.FloatBuffer
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
@@ -19,6 +21,13 @@ class MainActivity : FlutterActivity() {
 
     @Volatile
     private var ortSession: OrtSession? = null
+
+    private fun logNative(msg: String) {
+        try {
+            File(cacheDir, "chiliguard_debug.log").appendText("[NATIVE] $msg\n")
+        } catch (_: Throwable) {
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -38,6 +47,7 @@ class MainActivity : FlutterActivity() {
                                 val opts = OrtSession.SessionOptions().apply {
                                     setIntraOpNumThreads(2)
                                     setInterOpNumThreads(1)
+                                    setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
                                 }
                                 ortSession = env.createSession(modelBytes, opts)
                             }
@@ -48,6 +58,7 @@ class MainActivity : FlutterActivity() {
                             )
                             runOnUiThread { result.success(info) }
                         } catch (e: Throwable) {
+                            logNative("INIT_ERROR: ${e.message}")
                             runOnUiThread {
                                 result.error("INIT_ERROR", e.message, e.stackTraceToString())
                             }
@@ -68,19 +79,31 @@ class MainActivity : FlutterActivity() {
                                 val env = ortEnv ?: throw IllegalStateException("Env not initialized")
                                 val session = ortSession ?: throw IllegalStateException("Session not initialized")
                                 val longShape = shape.map { it.toLong() }.toLongArray()
-                                inputTensor = OnnxTensor.createTensor(
-                                    env,
-                                    FloatBuffer.wrap(input),
-                                    longShape
-                                )
+
+                                logNative("K1: allocateDirect (${input.size} floats)")
+                                val directBuf = ByteBuffer
+                                    .allocateDirect(input.size * 4)
+                                    .order(ByteOrder.nativeOrder())
+                                    .asFloatBuffer()
+                                directBuf.put(input)
+                                directBuf.rewind()
+
+                                inputTensor = OnnxTensor.createTensor(env, directBuf, longShape)
                                 val inputName = session.inputNames.first()
+
+                                logNative("K2: session.run ($inputName)")
                                 outputs = session.run(mapOf(inputName to inputTensor))
+
+                                logNative("K3: getOutput")
                                 val outTensor = outputs.get(0) as OnnxTensor
-                                val buf = outTensor.floatBuffer
-                                val outArray = FloatArray(buf.remaining())
-                                buf.get(outArray)
+                                val outBuf = outTensor.floatBuffer
+                                val outArray = FloatArray(outBuf.remaining())
+                                outBuf.get(outArray)
+
+                                logNative("K4: done (${outArray.size} floats)")
                                 runOnUiThread { result.success(outArray) }
                             } catch (e: Throwable) {
+                                logNative("RUN_ERROR: ${e.message}")
                                 runOnUiThread {
                                     result.error("RUN_ERROR", e.message, e.stackTraceToString())
                                 }
