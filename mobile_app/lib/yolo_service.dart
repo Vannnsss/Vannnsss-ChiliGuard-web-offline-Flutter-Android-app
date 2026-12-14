@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'package:image/image.dart' as img;
+import 'package:mobile_app/debug_logger.dart';
 import 'package:mobile_app/disease_info.dart';
 
 class Detection {
@@ -200,8 +201,12 @@ class YoloService {
 
   Future<void> init() async {
     if (_session != null) return;
+    DebugLogger.log('YoloService.init: memuat assets/models/best.onnx...');
     _session = await OnnxRuntime().createSessionFromAsset(
       'assets/models/best.onnx',
+    );
+    DebugLogger.log(
+      'YoloService.init: OK (inputs=${_session!.inputNames}, outputs=${_session!.outputNames})',
     );
   }
 
@@ -218,6 +223,7 @@ class YoloService {
       throw ArgumentError('Data gambar kosong.');
     }
 
+    DebugLogger.log('predictBytes: mulai (${imageBytes.length} bytes)');
     final prep = await Isolate.run(() {
       final decoded = img.decodeImage(imageBytes);
       if (decoded == null) {
@@ -226,19 +232,28 @@ class YoloService {
       final oriented = img.bakeOrientation(decoded);
       return preprocessLetterbox(oriented, targetSize: inputSize);
     });
+    DebugLogger.log(
+      'predictBytes: letterbox OK (${prep.origWidth}x${prep.origHeight}, scale=${prep.scale.toStringAsFixed(3)})',
+    );
 
     final sw = Stopwatch()..start();
     OrtValue? inputTensor;
     Map<String, OrtValue>? outputs;
     try {
+      DebugLogger.log('predictBytes: membuat OrtValue input [1,3,640,640]...');
       inputTensor = await OrtValue.fromList(
         prep.tensor,
         [1, 3, inputSize, inputSize],
       );
+      DebugLogger.log('predictBytes: OrtValue OK, menjalankan session.run...');
       outputs = await session.run({session.inputNames.first: inputTensor});
+      DebugLogger.log('predictBytes: session.run OK, mengambil output tensor...');
       final outTensor = outputs.values.first;
       final flatRaw = await outTensor.asFlattenedList();
       sw.stop();
+      DebugLogger.log(
+        'predictBytes: asFlattenedList OK (${flatRaw.length} elemen, ${sw.elapsedMilliseconds} ms)',
+      );
 
       final rawDoubles = flatRaw.map((e) => (e as num).toDouble()).toList();
       final detections = postprocessYoloOutput(
@@ -253,6 +268,7 @@ class YoloService {
         confThreshold: confThreshold,
         iouThreshold: iouThreshold,
       );
+      DebugLogger.log('predictBytes: postprocess OK (${detections.length} deteksi)');
 
       final counts = <String, int>{};
       for (final d in detections) {
@@ -266,6 +282,9 @@ class YoloService {
         detections: detections,
         counts: counts,
       );
+    } catch (e, st) {
+      DebugLogger.log('predictBytes ERROR: $e\n$st');
+      rethrow;
     } finally {
       await inputTensor?.dispose();
       if (outputs != null) {

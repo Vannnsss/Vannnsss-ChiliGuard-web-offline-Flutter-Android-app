@@ -1,13 +1,29 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mobile_app/debug_logger.dart';
 import 'package:mobile_app/disease_info.dart';
 import 'package:mobile_app/yolo_service.dart';
 
 void main() {
-  runApp(const ChiliGuardApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  DebugLogger.initAndLoadPrevious();
+  FlutterError.onError = (details) {
+    DebugLogger.log('FlutterError: ${details.exceptionAsString()}\n${details.stack}');
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    DebugLogger.log('UncaughtError: $error\n$stack');
+    return false;
+  };
+  runZonedGuarded(
+    () => runApp(const ChiliGuardApp()),
+    (error, stack) => DebugLogger.log('ZoneError: $error\n$stack'),
+  );
 }
 
 class ChiliGuardApp extends StatelessWidget {
@@ -97,20 +113,87 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _pickImage(ImageSource source) async {
     try {
+      DebugLogger.log('pickImage: source=$source');
       final picked = await _picker.pickImage(
         source: source,
         maxWidth: 1024,
         maxHeight: 1024,
         imageQuality: 85,
       );
-      if (picked == null) return;
+      if (picked == null) {
+        DebugLogger.log('pickImage: dibatalkan user');
+        return;
+      }
+      DebugLogger.log('pickImage: path=${picked.path}');
       final bytes = await picked.readAsBytes();
       await _runDetection(bytes);
-    } catch (e) {
+    } catch (e, st) {
+      DebugLogger.log('pickImage ERROR: $e\n$st');
       if (mounted) {
         setState(() => _errorMsg = 'Gagal mengambil gambar: $e');
       }
     }
+  }
+
+  void _showDebugLog() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.7,
+        maxChildSize: 0.95,
+        expand: false,
+        builder: (_, scrollCtrl) => Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Debug & Crash Log',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  Row(
+                    children: [
+                      TextButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(
+                              ClipboardData(text: DebugLogger.dumpAll()));
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            const SnackBar(content: Text('Log disalin')),
+                          );
+                        },
+                        icon: const Icon(Icons.copy, size: 16),
+                        label: const Text('Salin'),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          DebugLogger.clear();
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Hapus'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const Divider(),
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: scrollCtrl,
+                  child: SelectableText(
+                    DebugLogger.dumpAll(),
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadSample(SampleAsset sample) async {
@@ -172,6 +255,11 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Debug & Crash Log',
+            icon: const Icon(Icons.bug_report_outlined),
+            onPressed: _showDebugLog,
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: Chip(
