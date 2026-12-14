@@ -204,6 +204,13 @@ class YoloService {
     DebugLogger.log('YoloService.init: memuat assets/models/best.onnx...');
     _session = await OnnxRuntime().createSessionFromAsset(
       'assets/models/best.onnx',
+      options: OrtSessionOptions(
+        providers: [OrtProvider.CPU],
+        intraOpNumThreads: 2,
+        interOpNumThreads: 1,
+        useArena: false,
+        sessionConfigs: const {'mlas.disable_kleidiai': '1'},
+      ),
     );
     DebugLogger.log(
       'YoloService.init: OK (inputs=${_session!.inputNames}, outputs=${_session!.outputNames})',
