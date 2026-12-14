@@ -1,8 +1,5 @@
 package com.chiliguard.app.mobile_app
 
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -11,9 +8,13 @@ import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.tensorflow.lite.Interpreter
 import java.io.File
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.MappedByteBuffer
+import java.nio.channels.FileChannel
 import java.util.concurrent.Executors
 import kotlin.math.floor
 import kotlin.math.min
@@ -24,10 +25,7 @@ class MainActivity : FlutterActivity() {
     private val executor = Executors.newSingleThreadExecutor()
 
     @Volatile
-    private var ortEnv: OrtEnvironment? = null
-
-    @Volatile
-    private var ortSession: OrtSession? = null
+    private var interpreter: Interpreter? = null
 
     @Volatile
     private var logFilePath: String? = null
@@ -37,6 +35,15 @@ class MainActivity : FlutterActivity() {
             val target = logFilePath?.let { File(it) } ?: File(cacheDir, "chiliguard_debug.log")
             target.appendText("[NATIVE] $msg\n")
         } catch (_: Throwable) {
+        }
+    }
+
+    private fun loadModelMapped(assetName: String): MappedByteBuffer {
+        val assetKey = FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(assetName)
+        val fd = assets.openFd(assetKey)
+        FileInputStream(fd.fileDescriptor).use { fis ->
+            val channel = fis.channel
+            return channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
         }
     }
 
@@ -50,28 +57,21 @@ class MainActivity : FlutterActivity() {
                         logFilePath = call.argument<String>("logPath")
                         executor.execute {
                             try {
-                                logNative("init: mulai")
-                                if (ortSession == null) {
-                                    val env = OrtEnvironment.getEnvironment()
-                                    ortEnv = env
-                                    val assetKey = FlutterInjector.instance()
-                                        .flutterLoader()
-                                        .getLookupKeyForAsset("assets/models/best.onnx")
-                                    val modelBytes = assets.open(assetKey).use { it.readBytes() }
-                                    val opts = OrtSession.SessionOptions().apply {
-                                        setIntraOpNumThreads(1)
-                                        setInterOpNumThreads(1)
-                                        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
+                                logNative("init: memuat TFLite best.tflite...")
+                                if (interpreter == null) {
+                                    val mapped = loadModelMapped("assets/models/best.tflite")
+                                    val opts = Interpreter.Options().apply {
+                                        setNumThreads(2)
                                     }
-                                    ortSession = env.createSession(modelBytes, opts)
+                                    interpreter = Interpreter(mapped, opts)
                                 }
-                                val s = ortSession!!
-                                val info = mapOf(
-                                    "inputs" to s.inputNames.toList(),
-                                    "outputs" to s.outputNames.toList()
-                                )
-                                logNative("init: OK")
-                                runOnUiThread { result.success(info) }
+                                val interp = interpreter!!
+                                val inShape = interp.getInputTensor(0).shape().toList()
+                                val outShape = interp.getOutputTensor(0).shape().toList()
+                                logNative("init: OK in=$inShape out=$outShape")
+                                runOnUiThread {
+                                    result.success(mapOf("input" to inShape, "output" to outShape))
+                                }
                             } catch (e: Throwable) {
                                 logNative("INIT_ERROR: ${e.message}")
                                 runOnUiThread {
@@ -89,12 +89,13 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         executor.execute {
-                            var inputTensor: OnnxTensor? = null
-                            var outputs: OrtSession.Result? = null
                             var srcBmp: Bitmap? = null
                             var scaledBmp: Bitmap? = null
                             var canvasBmp: Bitmap? = null
                             try {
+                                val interp = interpreter
+                                    ?: throw IllegalStateException("TFLite interpreter not initialized")
+
                                 logNative("K1: decodeBitmap (${imageBytes.size} bytes)")
                                 srcBmp = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
                                     ?: throw IllegalArgumentException("Gagal decode gambar")
@@ -121,32 +122,30 @@ class MainActivity : FlutterActivity() {
                                 val pixels = IntArray(planeSize)
                                 canvasBmp.getPixels(pixels, 0, targetSize, 0, 0, targetSize, targetSize)
 
-                                val directBuf = ByteBuffer
-                                    .allocateDirect(3 * planeSize * 4)
+                                // TFLite NHWC [1, 640, 640, 3] float32 [0..1]
+                                val inputBuf = ByteBuffer
+                                    .allocateDirect(planeSize * 3 * 4)
                                     .order(ByteOrder.nativeOrder())
-                                    .asFloatBuffer()
-                                for (i in 0 until planeSize) {
-                                    val px = pixels[i]
-                                    directBuf.put(i, ((px shr 16) and 0xFF) / 255.0f)
-                                    directBuf.put(planeSize + i, ((px shr 8) and 0xFF) / 255.0f)
-                                    directBuf.put(2 * planeSize + i, (px and 0xFF) / 255.0f)
+                                for (px in pixels) {
+                                    inputBuf.putFloat(((px shr 16) and 0xFF) / 255.0f)
+                                    inputBuf.putFloat(((px shr 8) and 0xFF) / 255.0f)
+                                    inputBuf.putFloat((px and 0xFF) / 255.0f)
                                 }
-                                directBuf.rewind()
+                                inputBuf.rewind()
 
-                                val env = ortEnv ?: throw IllegalStateException("Env not initialized")
-                                val session = ortSession ?: throw IllegalStateException("Session not initialized")
-                                val longShape = longArrayOf(1L, 3L, targetSize.toLong(), targetSize.toLong())
+                                val outShape = interp.getOutputTensor(0).shape()
+                                val outCount = outShape.fold(1) { acc, v -> acc * v }
+                                val outBuf = ByteBuffer
+                                    .allocateDirect(outCount * 4)
+                                    .order(ByteOrder.nativeOrder())
 
-                                logNative("K3: createTensor & session.run")
-                                inputTensor = OnnxTensor.createTensor(env, directBuf, longShape)
-                                val inputName = session.inputNames.first()
-                                outputs = session.run(mapOf(inputName to inputTensor))
+                                logNative("K3: interpreter.run (outCount=$outCount)")
+                                interp.run(inputBuf, outBuf)
 
                                 logNative("K4: readOutput")
-                                val outTensor = outputs.get(0) as OnnxTensor
-                                val outBuf = outTensor.floatBuffer
-                                val outArray = FloatArray(outBuf.remaining())
-                                outBuf.get(outArray)
+                                outBuf.rewind()
+                                val outArray = FloatArray(outCount)
+                                outBuf.asFloatBuffer().get(outArray)
 
                                 logNative("K5: done (${outArray.size} floats)")
                                 val resp = mapOf(
@@ -164,8 +163,6 @@ class MainActivity : FlutterActivity() {
                                     result.error("RUN_ERROR", e.message, e.stackTraceToString())
                                 }
                             } finally {
-                                outputs?.close()
-                                inputTensor?.close()
                                 canvasBmp?.recycle()
                                 scaledBmp?.recycle()
                                 srcBmp?.recycle()
@@ -173,20 +170,10 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
-                    "getLogcat" -> executor.execute {
-                        try {
-                            val proc = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", "100"))
-                            val text = proc.inputStream.bufferedReader().readText()
-                            runOnUiThread { result.success(text) }
-                        } catch (e: Throwable) {
-                            runOnUiThread { result.success("Logcat error: ${e.message}") }
-                        }
-                    }
-
                     "dispose" -> executor.execute {
                         try {
-                            ortSession?.close()
-                            ortSession = null
+                            interpreter?.close()
+                            interpreter = null
                             runOnUiThread { result.success(null) }
                         } catch (e: Throwable) {
                             runOnUiThread { result.error("DISPOSE_ERROR", e.message, null) }
@@ -200,8 +187,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         executor.shutdown()
-        ortSession?.close()
-        ortSession = null
+        interpreter?.close()
+        interpreter = null
         super.onDestroy()
     }
 }

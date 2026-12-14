@@ -29,6 +29,10 @@ android {
         versionName = flutter.versionName
     }
 
+    androidResources {
+        noCompress += "tflite"
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -49,5 +53,5 @@ flutter {
 }
 
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 }

@@ -65,6 +65,33 @@ void main() {
     expect(detections.first.confidence, closeTo(0.90, 1e-6));
   });
 
+  test('postprocessYoloOutput mendukung koordinat ternormalisasi TFLite [0..1]', () {
+    const anchors = 1;
+    const classes = 7;
+    final raw = List<double>.filled((4 + classes) * anchors, 0.0);
+    raw[0] = 0.5;
+    raw[1] = 0.5;
+    raw[2] = 0.25;
+    raw[3] = 0.25;
+    raw[4 + 0] = 0.85; // Anthracnose
+
+    final detections = postprocessYoloOutput(
+      rawOutput: raw,
+      numAnchors: anchors,
+      numClasses: classes,
+      scale: 1.0,
+      padLeft: 0,
+      padTop: 0,
+      origWidth: 640,
+      origHeight: 640,
+    );
+
+    expect(detections.length, 1);
+    expect(detections.first.className, 'Anthracnose');
+    expect(detections.first.x1, closeTo(240.0, 1e-6));
+    expect(detections.first.x2, closeTo(400.0, 1e-6));
+  });
+
   testWidgets('HomePage tampil dengan tombol Kamera, Galeri, dan Sampel', (tester) async {
     await tester.pumpWidget(ChiliGuardApp(yoloService: YoloService()));
     expect(find.text('ChiliGuard AI (Offline)'), findsOneWidget);

@@ -3,9 +3,15 @@ __pycache__/
 *.pyc
 .DS_Store
 
-# Model & training artifacts yang besar (tidak dibutuhkan untuk build APK)
+# Model & training artifacts yang besar
 yolov8n.pt
-hasil_YOLOv8n_cabai/
+hasil_YOLOv8n_cabai/*
+!hasil_YOLOv8n_cabai/YOLOv8n/
+hasil_YOLOv8n_cabai/YOLOv8n/*
+!hasil_YOLOv8n_cabai/YOLOv8n/weights/
+hasil_YOLOv8n_cabai/YOLOv8n/weights/*
+!hasil_YOLOv8n_cabai/YOLOv8n/weights/best.pt
+mobile_app/assets/models/*.onnx
 
 # Flutter build artifacts
 mobile_app/build/

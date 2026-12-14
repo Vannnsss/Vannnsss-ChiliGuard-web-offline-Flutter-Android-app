@@ -110,9 +110,20 @@ List<Detection> postprocessYoloOutput({
   required int padTop,
   required int origWidth,
   required int origHeight,
+  int targetSize = 640,
   double confThreshold = 0.25,
   double iouThreshold = 0.45,
 }) {
+  // Deteksi apakah koordinat ternormalisasi [0..1] (TFLite) atau piksel [0..640]
+  bool normalized = true;
+  for (int i = 0; i < numAnchors && i < 200; i++) {
+    if (rawOutput[i] > 2.0 || rawOutput[numAnchors + i] > 2.0) {
+      normalized = false;
+      break;
+    }
+  }
+  final coordMul = normalized ? targetSize.toDouble() : 1.0;
+
   final candidates = <Detection>[];
 
   for (int i = 0; i < numAnchors; i++) {
@@ -129,10 +140,10 @@ List<Detection> postprocessYoloOutput({
 
     if (bestScore < confThreshold) continue;
 
-    final cx = rawOutput[i];
-    final cy = rawOutput[numAnchors + i];
-    final w = rawOutput[2 * numAnchors + i];
-    final h = rawOutput[3 * numAnchors + i];
+    final cx = rawOutput[i] * coordMul;
+    final cy = rawOutput[numAnchors + i] * coordMul;
+    final w = rawOutput[2 * numAnchors + i] * coordMul;
+    final h = rawOutput[3 * numAnchors + i] * coordMul;
 
     final x1 = ((cx - w / 2 - padLeft) / scale).clamp(0.0, origWidth.toDouble());
     final y1 = ((cy - h / 2 - padTop) / scale).clamp(0.0, origHeight.toDouble());
@@ -201,7 +212,7 @@ class YoloService {
 
   Future<void> init() async {
     if (_ready) return;
-    DebugLogger.log('YoloService.init: memuat assets/models/best.onnx (ORT 1.20.0)...');
+    DebugLogger.log('YoloService.init: memuat assets/models/best.tflite (TFLite)...');
     final info = await _channel.invokeMapMethod<String, dynamic>(
       'init',
       {'logPath': DebugLogger.logFilePath},
@@ -243,7 +254,7 @@ class YoloService {
       final padTop = resp['padTop'] as int;
 
       DebugLogger.log(
-        'predictBytes: native ORT OK (${outList.length} elemen, ${sw.elapsedMilliseconds} ms)',
+        'predictBytes: TFLite OK (${outList.length} elemen, ${sw.elapsedMilliseconds} ms)',
       );
 
       final rawDoubles = outList.map((e) => e.toDouble()).toList();
