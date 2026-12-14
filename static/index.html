@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChiliGuard AI — Deteksi Penyakit & Hama Cabai (YOLOv8n)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-lg">C</div>
+        <div>
+          <h1 class="font-bold text-slate-900 leading-tight">ChiliGuard AI</h1>
+          <p class="text-xs text-slate-500">Deteksi Penyakit &amp; Hama Tanaman Cabai • YOLOv8n (imgsz 640)</p>
+        </div>
+      </div>
+      <nav class="flex gap-1 bg-slate-100 p-1 rounded-lg text-sm font-medium">
+        <button data-tab="upload" class="tab-btn px-3 py-1.5 rounded-md bg-white text-emerald-700 shadow-sm">Deteksi Gambar</button>
+        <button data-tab="webcam" class="tab-btn px-3 py-1.5 rounded-md text-slate-600 hover:text-slate-900">Kamera / Webcam</button>
+        <button data-tab="eval" class="tab-btn px-3 py-1.5 rounded-md text-slate-600 hover:text-slate-900">Evaluasi Model</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto w-full px-4 py-6 flex-1 space-y-6">
+    <!-- Global Error Banner -->
+    <div id="error-banner" class="hidden bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm flex items-center justify-between">
+      <span id="error-text"></span>
+      <button id="error-close" class="text-red-500 hover:text-red-800 font-semibold ml-4">Tutup</button>
+    </div>
+
+    <!-- TAB 1: UPLOAD & SAMPLE DETECTION -->
+    <section id="tab-upload" class="tab-panel space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Left Controls -->
+        <div class="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
+          <div>
+            <h2 class="font-semibold text-slate-900 mb-2">1. Unggah Gambar</h2>
+            <label id="drop-zone" for="file-input" class="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer hover:border-emerald-500 hover:bg-emerald-50/40 transition">
+              <span class="text-sm font-medium text-slate-700">Klik atau seret gambar ke sini</span>
+              <span class="text-xs text-slate-400 mt-1">JPG, PNG, WEBP (maks. 10 MB)</span>
+              <input id="file-input" type="file" accept=".jpg,.jpeg,.png,.webp,image/*" class="hidden" />
+            </label>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-sm font-semibold text-slate-900">Atau Pilih Sampel Testing</h3>
+            </div>
+            <div id="sample-list" class="grid grid-cols-2 gap-2 text-xs"></div>
+          </div>
+
+          <div class="space-y-3 pt-2 border-t border-slate-100">
+            <h2 class="font-semibold text-slate-900 text-sm">2. Parameter Deteksi</h2>
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label for="conf-slider" class="text-slate-600">Confidence Threshold</label>
+                <span id="conf-val" class="font-mono font-semibold text-emerald-700">0.25</span>
+              </div>
+              <input id="conf-slider" type="range" min="0.05" max="0.95" step="0.05" value="0.25" class="w-full accent-emerald-600" />
+            </div>
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <label for="iou-slider" class="text-slate-600">IoU Threshold</label>
+                <span id="iou-val" class="font-mono font-semibold text-emerald-700">0.45</span>
+              </div>
+              <input id="iou-slider" type="range" min="0.05" max="0.95" step="0.05" value="0.45" class="w-full accent-emerald-600" />
+            </div>
+          </div>
+
+          <button id="detect-btn" disabled class="w-full py-2.5 px-4 rounded-lg bg-emerald-600 text-white font-semibold text-sm hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition">
+            Jalankan Deteksi
+          </button>
+        </div>
+
+        <!-- Right Visual & Results -->
+        <div class="lg:col-span-2 space-y-6">
+          <div class="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="font-semibold text-slate-900">Visualisasi Hasil</h2>
+              <div class="flex items-center gap-2 text-xs">
+                <button id="view-side" class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 font-medium border border-emerald-200">Side-by-Side</button>
+                <button id="view-toggle" class="px-2.5 py-1 rounded bg-slate-100 text-slate-600 font-medium">Toggle Asli/Hasil</button>
+              </div>
+            </div>
+
+            <div id="preview-empty" class="py-16 text-center text-sm text-slate-400 border border-slate-100 rounded-lg bg-slate-50">
+              Pilih gambar atau sampel testing di sebelah kiri untuk melihat hasil deteksi.
+            </div>
+
+            <div id="preview-container" class="hidden grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <p class="text-xs font-medium text-slate-500 mb-1.5">Gambar Asli</p>
+                <img id="original-img" alt="Gambar Asli" class="w-full rounded-lg border border-slate-200 object-contain max-h-80 bg-slate-100" />
+              </div>
+              <div id="annotated-wrap">
+                <p class="text-xs font-medium text-slate-500 mb-1.5">Hasil Deteksi YOLOv8n</p>
+                <img id="annotated-img" alt="Hasil Deteksi" class="w-full rounded-lg border border-slate-200 object-contain max-h-80 bg-slate-100" />
+              </div>
+            </div>
+
+            <div id="export-bar" class="hidden flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+              <div class="flex flex-wrap gap-3 text-xs text-slate-600">
+                <span>Total Objek: <strong id="meta-total" class="text-slate-900">0</strong></span>
+                <span>Inferensi: <strong id="meta-ms" class="text-slate-900">-</strong> ms</span>
+                <span>Resolusi: <strong id="meta-res" class="text-slate-900">-</strong></span>
+              </div>
+              <div class="flex gap-2">
+                <button id="dl-img" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-700">Unduh Gambar</button>
+                <button id="dl-json" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200">Unduh JSON</button>
+                <button id="dl-csv" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200">Unduh CSV</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Summary, Recommendations & Table -->
+          <div id="result-details" class="hidden space-y-6">
+            <div class="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+              <h3 class="font-semibold text-slate-900">Ringkasan &amp; Rekomendasi Penanganan</h3>
+              <div id="recommendations-list" class="space-y-3"></div>
+            </div>
+
+            <div class="bg-white border border-slate-200 rounded-xl p-5">
+              <h3 class="font-semibold text-slate-900 mb-3">Detail Bounding Box</h3>
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs text-left">
+                  <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+                    <tr>
+                      <th class="py-2 px-3">#</th>
+                      <th class="py-2 px-3">Kelas</th>
+                      <th class="py-2 px-3">Confidence</th>
+                      <th class="py-2 px-3">Koordinat [x1, y1, x2, y2]</th>
+                    </tr>
+                  </thead>
+                  <tbody id="detections-tbody" class="divide-y divide-slate-100"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: WEBCAM -->
+    <section id="tab-webcam" class="tab-panel hidden space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="font-semibold text-slate-900">Deteksi Kamera / Webcam</h2>
+            <p class="text-xs text-slate-500">Gunakan kamera perangkat untuk mengambil foto atau deteksi berkala.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="cam-start" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Aktifkan Kamera</button>
+            <button id="cam-stop" disabled class="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 text-xs font-semibold disabled:opacity-40">Matikan</button>
+            <button id="cam-snap" disabled class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-40">Ambil Foto &amp; Deteksi</button>
+            <label class="inline-flex items-center gap-1.5 text-xs text-slate-700 px-2 py-1 border border-slate-200 rounded-lg">
+              <input id="cam-auto" type="checkbox" disabled class="accent-emerald-600" />
+              <span>Auto (1 dtk)</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="cam-status" class="hidden text-xs bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-lg"></div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <p class="text-xs font-medium text-slate-500 mb-1.5">Live Kamera</p>
+            <video id="cam-video" autoplay playsinline muted class="w-full rounded-lg border border-slate-200 bg-slate-900 max-h-80 object-contain"></video>
+            <canvas id="cam-canvas" class="hidden"></canvas>
+          </div>
+          <div>
+            <p class="text-xs font-medium text-slate-500 mb-1.5">Hasil Deteksi Kamera</p>
+            <img id="cam-result-img" alt="Hasil Deteksi Kamera" class="w-full rounded-lg border border-slate-200 bg-slate-100 max-h-80 object-contain" />
+          </div>
+        </div>
+
+        <div id="cam-summary" class="text-xs text-slate-600 pt-2 border-t border-slate-100"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: EVALUATION -->
+    <section id="tab-eval" class="tab-panel hidden space-y-6">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="bg-white border border-slate-200 rounded-xl p-5">
+          <h2 class="font-semibold text-slate-900 mb-3">Ringkasan Evaluasi Model</h2>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead id="eval-thead" class="bg-slate-50 text-slate-600 border-b border-slate-200"></thead>
+              <tbody id="eval-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="bg-white border border-slate-200 rounded-xl p-5">
+          <h2 class="font-semibold text-slate-900 mb-3">Statistik Dataset Cabai</h2>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead id="dataset-thead" class="bg-slate-50 text-slate-600 border-b border-slate-200"></thead>
+              <tbody id="dataset-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="eval-charts" class="grid grid-cols-1 md:grid-cols-3 gap-6"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
