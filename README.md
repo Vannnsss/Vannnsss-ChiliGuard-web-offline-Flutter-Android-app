@@ -1,4 +1,4 @@
-# ChiliGuard AI — Deteksi Penyakit & Hama Tanaman Cabai (YOLOv8n)
+# ChiliGuard — Deteksi Penyakit & Hama Tanaman Cabai (YOLOv8n)
 
 Aplikasi web berbasis **FastAPI** dan **Ultralytics YOLOv8n** untuk mendeteksi 7 kelas kondisi/penyakit/hama pada tanaman cabai (`Anthracnose`, `Aphid`, `Armyworm`, `Healthy`, `Leaf spot`, `Whitefly`, `Yellowish`) menggunakan bobot model `hasil_YOLOv8n_cabai/YOLOv8n/weights/best.pt`.
 

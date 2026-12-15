@@ -94,7 +94,7 @@ void main() {
 
   testWidgets('HomePage tampil dengan tombol Kamera, Galeri, dan Sampel', (tester) async {
     await tester.pumpWidget(ChiliGuardApp(yoloService: YoloService()));
-    expect(find.text('ChiliGuard AI (Offline)'), findsOneWidget);
+    expect(find.text('ChiliGuard (Offline)'), findsOneWidget);
     expect(find.text('Kamera'), findsOneWidget);
     expect(find.text('Galeri'), findsOneWidget);
   });

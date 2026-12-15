@@ -245,7 +245,7 @@ class _HomePageState extends State<HomePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'ChiliGuard AI (Offline)',
+              'ChiliGuard (Offline)',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
             ),
             Text(
